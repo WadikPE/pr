@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using VisaCenter.Controls;
@@ -33,6 +35,10 @@ namespace VisaCenter.Forms
         private Label settingsSystemLabel;
         private Label settingsUserLabel;
         private Label settingsRoleLabel;
+        private Button addManagerButton;
+        private Button editManagerButton;
+        private Button changePasswordButton;
+        private Button toggleManagerButton;
         private DataGridView recentActivityGrid;
         private DataGridView upcomingTasksGrid;
         private DataGridView clientsGrid;
@@ -83,6 +89,13 @@ namespace VisaCenter.Forms
         private void ApplyRolePermissions()
         {
             settingsNavPanel.Visible = IsAdmin;
+            if (addManagerButton != null)
+            {
+                addManagerButton.Visible = IsAdmin;
+                editManagerButton.Visible = IsAdmin;
+                changePasswordButton.Visible = IsAdmin;
+                toggleManagerButton.Visible = IsAdmin;
+            }
             if (!IsAdmin)
             {
                 settingsPanel.Visible = false;
@@ -107,6 +120,13 @@ namespace VisaCenter.Forms
 
             sidebarPanel.Resize += sidebarPanel_Resize;
             upcomingTasksGrid.DataBindingComplete += upcomingTasksGrid_DataBindingComplete;
+            if (addManagerButton != null)
+            {
+                ConfigureActionButton(addManagerButton, true);
+                ConfigureActionButton(editManagerButton, false);
+                ConfigureActionButton(changePasswordButton, false);
+                ConfigureActionButton(toggleManagerButton, false);
+            }
         }
 
         private void ConfigureActionButton(Button button, bool primary)
@@ -334,6 +354,8 @@ namespace VisaCenter.Forms
             };
 
             documentsGrid = CreateReadOnlyGrid(new Point(0, 38), new Size(1316, 610));
+            documentsGrid.CellClick += documentsGrid_CellClick;
+            documentsGrid.CellDoubleClick += documentsGrid_CellDoubleClick;
 
             documentsPanel.Controls.Add(documentsHintLabel);
             documentsPanel.Controls.Add(documentsGrid);
@@ -405,12 +427,49 @@ namespace VisaCenter.Forms
             };
 
             settingsManagersGrid = CreateReadOnlyGrid(new Point(0, 190), new Size(1316, 458));
+            settingsManagersGrid.SelectionChanged += settingsManagersGrid_SelectionChanged;
+            addManagerButton = new Button
+            {
+                Location = new Point(714, 146),
+                Size = new Size(188, 38),
+                Text = "+ Добавить менеджера",
+                Visible = IsAdmin
+            };
+            addManagerButton.Click += addManagerButton_Click;
+            editManagerButton = new Button
+            {
+                Location = new Point(912, 146),
+                Size = new Size(124, 38),
+                Text = "Изменить",
+                Visible = IsAdmin
+            };
+            editManagerButton.Click += editManagerButton_Click;
+            changePasswordButton = new Button
+            {
+                Location = new Point(1046, 146),
+                Size = new Size(146, 38),
+                Text = "Сменить пароль",
+                Visible = IsAdmin
+            };
+            changePasswordButton.Click += changePasswordButton_Click;
+            toggleManagerButton = new Button
+            {
+                Location = new Point(1202, 146),
+                Size = new Size(114, 38),
+                Text = "Деактивировать",
+                Visible = IsAdmin
+            };
+            toggleManagerButton.Click += toggleManagerButton_Click;
 
             settingsPanel.Controls.Add(settingsHintLabel);
             settingsPanel.Controls.Add(settingsSystemLabel);
             settingsPanel.Controls.Add(settingsUserLabel);
             settingsPanel.Controls.Add(settingsRoleLabel);
             settingsPanel.Controls.Add(CreateSectionLabel("\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0435 \u043c\u0435\u043d\u0435\u0434\u0436\u0435\u0440\u044b", new Point(0, 156), 260));
+            settingsPanel.Controls.Add(addManagerButton);
+            settingsPanel.Controls.Add(editManagerButton);
+            settingsPanel.Controls.Add(changePasswordButton);
+            settingsPanel.Controls.Add(toggleManagerButton);
             settingsPanel.Controls.Add(settingsManagersGrid);
         }
 
@@ -604,10 +663,12 @@ namespace VisaCenter.Forms
             table.Columns.Add("ID", typeof(int));
             table.Columns.Add("\u0424\u0418\u041e");
             table.Columns.Add("Email");
+            table.Columns.Add("Роль");
+            table.Columns.Add("Статус");
 
-            foreach (var manager in _service.GetManagers())
+            foreach (var manager in _service.GetAllManagers())
             {
-                table.Rows.Add(manager.Id, manager.FullName, manager.Email);
+                table.Rows.Add(manager.Id, manager.FullName, manager.Email, manager.RoleName, manager.IsActive ? "Активен" : "Неактивен");
             }
 
             settingsManagersGrid.DataSource = table;
@@ -615,6 +676,8 @@ namespace VisaCenter.Forms
             {
                 settingsManagersGrid.Columns["ID"].Visible = false;
             }
+
+            UpdateManagerActionButtons();
         }
 
         private void HandleCardOpenRequested(object sender, EventArgs e)
@@ -811,6 +874,228 @@ namespace VisaCenter.Forms
             OpenLeadById(Convert.ToInt32(value));
         }
 
+        private void documentsGrid_CellClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || documentsGrid.CurrentRow == null)
+            {
+                return;
+            }
+
+            if (documentsGrid.Columns[e.ColumnIndex].Name == "Файл")
+            {
+                OpenSelectedDocument();
+            }
+        }
+
+        private void documentsGrid_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0)
+            {
+                return;
+            }
+
+            OpenSelectedDocument();
+        }
+
+        private void addManagerButton_Click(object sender, EventArgs e)
+        {
+            if (_service == null || !IsAdmin)
+            {
+                return;
+            }
+
+            using (var dialog = new ManagerDialogForm())
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                try
+                {
+                    _service.AddManager(dialog.ManagerFullName, dialog.ManagerEmail, dialog.ManagerPassword, dialog.ManagerRole);
+                    FillFilters();
+                    RefreshSettingsSection();
+                    MessageBox.Show(this, "Менеджер успешно добавлен.", "Настройки", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        private void editManagerButton_Click(object sender, EventArgs e)
+        {
+            var manager = GetSelectedManager();
+            if (_service == null || manager == null)
+            {
+                return;
+            }
+
+            using (var dialog = new ManagerDialogForm(manager, false))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                try
+                {
+                    _service.UpdateManager(manager.Id, dialog.ManagerFullName, dialog.ManagerEmail, dialog.ManagerRole);
+                    FillFilters();
+                    RefreshSettingsSection();
+                    MessageBox.Show(this, "Данные менеджера обновлены.", "Настройки", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        private void changePasswordButton_Click(object sender, EventArgs e)
+        {
+            var manager = GetSelectedManager();
+            if (_service == null || manager == null)
+            {
+                return;
+            }
+
+            using (var dialog = new ManagerPasswordForm(manager.FullName))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                try
+                {
+                    _service.ChangeManagerPassword(manager.Id, dialog.PasswordValue);
+                    MessageBox.Show(this, "Пароль менеджера обновлен.", "Настройки", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        private void toggleManagerButton_Click(object sender, EventArgs e)
+        {
+            var manager = GetSelectedManager();
+            if (_service == null || manager == null)
+            {
+                return;
+            }
+
+            var targetState = !manager.IsActive;
+            var actionText = targetState ? "активировать" : "деактивировать";
+            var confirm = MessageBox.Show(
+                this,
+                string.Format("Вы действительно хотите {0} менеджера \"{1}\"?", actionText, manager.FullName),
+                "Подтверждение",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (confirm != DialogResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                _service.SetManagerActive(manager.Id, targetState);
+                FillFilters();
+                RefreshSettingsSection();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void settingsManagersGrid_SelectionChanged(object sender, EventArgs e)
+        {
+            UpdateManagerActionButtons();
+        }
+
+        private void UpdateManagerActionButtons()
+        {
+            var manager = GetSelectedManager();
+            var hasManager = manager != null;
+
+            if (editManagerButton != null)
+            {
+                editManagerButton.Enabled = hasManager;
+            }
+
+            if (changePasswordButton != null)
+            {
+                changePasswordButton.Enabled = hasManager;
+            }
+
+            if (toggleManagerButton != null)
+            {
+                toggleManagerButton.Enabled = hasManager;
+                toggleManagerButton.Text = manager != null && manager.IsActive ? "Деактивировать" : "Активировать";
+            }
+        }
+
+        private Manager GetSelectedManager()
+        {
+            if (settingsManagersGrid == null || settingsManagersGrid.CurrentRow == null)
+            {
+                return null;
+            }
+
+            var idCell = settingsManagersGrid.CurrentRow.Cells["ID"];
+            var fullNameCell = settingsManagersGrid.CurrentRow.Cells["ФИО"];
+            var emailCell = settingsManagersGrid.CurrentRow.Cells["Email"];
+            var roleCell = settingsManagersGrid.CurrentRow.Cells["Роль"];
+            var statusCell = settingsManagersGrid.CurrentRow.Cells["Статус"];
+
+            if (idCell == null || fullNameCell == null || emailCell == null || roleCell == null || statusCell == null)
+            {
+                return null;
+            }
+
+            return new Manager
+            {
+                Id = Convert.ToInt32(idCell.Value),
+                FullName = Convert.ToString(fullNameCell.Value),
+                Email = Convert.ToString(emailCell.Value),
+                RoleName = Convert.ToString(roleCell.Value),
+                IsActive = string.Equals(Convert.ToString(statusCell.Value), "Активен", StringComparison.OrdinalIgnoreCase)
+            };
+        }
+
+        private void OpenSelectedDocument()
+        {
+            if (documentsGrid == null || documentsGrid.CurrentRow == null || !documentsGrid.Columns.Contains("Путь"))
+            {
+                return;
+            }
+
+            var path = Convert.ToString(documentsGrid.CurrentRow.Cells["Путь"].Value);
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+
+            if (!File.Exists(path))
+            {
+                MessageBox.Show(this, "Файл не найден по указанному пути.", "Документы", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                UseShellExecute = true
+            });
+        }
+
         private void activeNavPanel_Paint(object sender, PaintEventArgs e)
         {
             var panel = sender as Panel;
@@ -891,3 +1176,5 @@ namespace VisaCenter.Forms
         }
     }
 }
+
+

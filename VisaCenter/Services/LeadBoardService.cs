@@ -27,7 +27,7 @@ namespace VisaCenter.Services
         public IList<Manager> GetManagers()
         {
             const string sql = @"
-SELECT ManagerId, FullName, Email
+SELECT ManagerId, FullName, Email, RoleName, IsActive
 FROM dbo.Managers
 WHERE IsActive = 1
 ORDER BY FullName;";
@@ -43,7 +43,37 @@ ORDER BY FullName;";
                     {
                         Id = reader.GetInt32(0),
                         FullName = reader.GetString(1),
-                        Email = reader.GetString(2)
+                        Email = reader.GetString(2),
+                        RoleName = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                        IsActive = reader.GetBoolean(4)
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        public IList<Manager> GetAllManagers()
+        {
+            const string sql = @"
+SELECT ManagerId, FullName, Email, RoleName, IsActive
+FROM dbo.Managers
+ORDER BY IsActive DESC, FullName;";
+
+            var result = new List<Manager>();
+            using (var connection = OpenConnection())
+            using (var command = new SqlCommand(sql, connection))
+            using (var reader = command.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    result.Add(new Manager
+                    {
+                        Id = reader.GetInt32(0),
+                        FullName = reader.GetString(1),
+                        Email = reader.GetString(2),
+                        RoleName = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                        IsActive = reader.GetBoolean(4)
                     });
                 }
             }
@@ -964,6 +994,154 @@ VALUES (@LeadId, @ManagerId, @ActionType, @Description);";
                 command.Parameters.AddWithValue("@ManagerId", ToDbValue(managerId));
                 command.Parameters.AddWithValue("@ActionType", actionType);
                 command.Parameters.AddWithValue("@Description", description);
+                command.ExecuteNonQuery();
+            }
+        }
+
+        public Manager AddManager(string fullName, string email, string password, string roleName)
+        {
+            if (string.IsNullOrWhiteSpace(fullName))
+            {
+                throw new InvalidOperationException("Укажите ФИО менеджера.");
+            }
+
+            if (string.IsNullOrWhiteSpace(email))
+            {
+                throw new InvalidOperationException("Укажите email менеджера.");
+            }
+
+            if (string.IsNullOrWhiteSpace(password))
+            {
+                throw new InvalidOperationException("Укажите пароль менеджера.");
+            }
+
+            if (string.IsNullOrWhiteSpace(roleName))
+            {
+                throw new InvalidOperationException("Укажите роль менеджера.");
+            }
+
+            const string sql = @"
+INSERT INTO dbo.Managers (FullName, Email, PasswordHash, RoleName, IsActive)
+OUTPUT INSERTED.ManagerId
+VALUES (@FullName, @Email, @PasswordHash, @RoleName, 1);";
+
+            using (var connection = OpenConnection())
+            using (var command = new SqlCommand(sql, connection))
+            {
+                command.Parameters.AddWithValue("@FullName", fullName.Trim());
+                command.Parameters.AddWithValue("@Email", email.Trim());
+                command.Parameters.AddWithValue("@PasswordHash", password.Trim());
+                command.Parameters.AddWithValue("@RoleName", roleName.Trim());
+
+                try
+                {
+                    var managerId = Convert.ToInt32(command.ExecuteScalar());
+                    return new Manager
+                    {
+                        Id = managerId,
+                        FullName = fullName.Trim(),
+                        Email = email.Trim(),
+                        RoleName = roleName.Trim()
+                    };
+                }
+                catch (SqlException ex) when (ex.Number == 2627 || ex.Number == 2601)
+                {
+                    throw new InvalidOperationException("Менеджер с таким email уже существует.");
+                }
+            }
+        }
+
+        public void UpdateManager(int managerId, string fullName, string email, string roleName)
+        {
+            if (managerId <= 0)
+            {
+                throw new InvalidOperationException("Не выбран менеджер для редактирования.");
+            }
+
+            if (string.IsNullOrWhiteSpace(fullName))
+            {
+                throw new InvalidOperationException("Укажите ФИО менеджера.");
+            }
+
+            if (string.IsNullOrWhiteSpace(email))
+            {
+                throw new InvalidOperationException("Укажите email менеджера.");
+            }
+
+            if (string.IsNullOrWhiteSpace(roleName))
+            {
+                throw new InvalidOperationException("Укажите роль менеджера.");
+            }
+
+            const string sql = @"
+UPDATE dbo.Managers
+SET FullName = @FullName,
+    Email = @Email,
+    RoleName = @RoleName
+WHERE ManagerId = @ManagerId;";
+
+            using (var connection = OpenConnection())
+            using (var command = new SqlCommand(sql, connection))
+            {
+                command.Parameters.AddWithValue("@ManagerId", managerId);
+                command.Parameters.AddWithValue("@FullName", fullName.Trim());
+                command.Parameters.AddWithValue("@Email", email.Trim());
+                command.Parameters.AddWithValue("@RoleName", roleName.Trim());
+
+                try
+                {
+                    command.ExecuteNonQuery();
+                }
+                catch (SqlException ex) when (ex.Number == 2627 || ex.Number == 2601)
+                {
+                    throw new InvalidOperationException("Менеджер с таким email уже существует.");
+                }
+            }
+        }
+
+        public void ChangeManagerPassword(int managerId, string newPassword)
+        {
+            if (managerId <= 0)
+            {
+                throw new InvalidOperationException("Не выбран менеджер.");
+            }
+
+            if (string.IsNullOrWhiteSpace(newPassword))
+            {
+                throw new InvalidOperationException("Введите новый пароль.");
+            }
+
+            const string sql = @"
+UPDATE dbo.Managers
+SET PasswordHash = @PasswordHash
+WHERE ManagerId = @ManagerId;";
+
+            using (var connection = OpenConnection())
+            using (var command = new SqlCommand(sql, connection))
+            {
+                command.Parameters.AddWithValue("@ManagerId", managerId);
+                command.Parameters.AddWithValue("@PasswordHash", newPassword.Trim());
+                command.ExecuteNonQuery();
+            }
+        }
+
+        public void SetManagerActive(int managerId, bool isActive)
+        {
+            if (managerId <= 0)
+            {
+                throw new InvalidOperationException("Не выбран менеджер.");
+            }
+
+            const string sql = @"
+UPDATE dbo.Managers
+SET IsActive = @IsActive
+WHERE ManagerId = @ManagerId;";
+
+            using (var connection = OpenConnection())
+            using (var command = new SqlCommand(sql, connection))
+            {
+                command.Parameters.AddWithValue("@ManagerId", managerId);
+                command.Parameters.AddWithValue("@IsActive", isActive);
                 command.ExecuteNonQuery();
             }
         }
